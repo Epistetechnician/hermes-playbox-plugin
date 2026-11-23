@@ -1,0 +1,11 @@
+name: playbox-terminal
+version: 0.2.0
+description: "Playbox governed terminal backend (OpenShell / libkrun microVM) with signed expiring Biscuit grants, BOX-7 egress confinement, .git isolation, and certified RL trajectory export (`hermes playbox-export`)."
+author: Epistetechnician
+requires_hermes: ">=0.21.6"
+kind: backend
+provides_terminal_backends:
+  - playbox
+requires_env:
+  - PLAYBOX_HOME
+  - PLAYBOX_LINK_FILE
