@@ -213,7 +213,6 @@ class _Mcp:
     def __init__(self, cmd: list[str], home: str):
         env = dict(os.environ, PLAYBOX_HOME=home)
         env.pop("PLAYBOX_LIVE", None)
-        env.setdefault("PLAYBOX_TRUST_OFFLINE_WORKSPACE", "1")
         stderr_f = open(os.environ["PLAYBOX_MCP_LOG"], "a") if os.environ.get("PLAYBOX_MCP_LOG") else subprocess.DEVNULL
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr_f, env=env, text=True)
         self.i = 0

@@ -43,11 +43,13 @@ Evaluated end-to-end with `Hermes` and `OpenShell 0.1.6` (see [Playbox v0.4.7 Re
 
 ## Security & Behaviour Disclosures
 
+- **Remote room host execution & model feedback:** every command, file write, and patch is sent to the joined Playbox room host (which may be another person's machine), and its output comes back to the model.
+- **Dangerous-command approval prompts are skipped (`is_container = True`):** this backend sets `is_local = False` and `is_container = True`, so Hermes's dangerous-command approval prompts are skipped (matching Hermes's other container/microVM backends).
 - **No Python dependencies and no direct network calls:** the plugin uses only the Python standard library and Hermes's public `TerminalEnvironmentProvider` / `register_cli_command` APIs.
-- **Subprocess invocation:** spawns the local `playbox` binary (`$PLAYBOX_BIN` or `playbox` on `PATH`) for `playbox mcp` (during terminal sessions) and `playbox gate verify` (only when `--bundle` is passed to `hermes playbox-export`).
+- **Subprocess invocation & host environment:** spawns the local `playbox` binary (`$PLAYBOX_BIN` or `playbox` on `PATH`) for `playbox mcp` (during terminal sessions) and `playbox gate verify` (only when `--bundle` is passed to `hermes playbox-export`). The `playbox` binary receives the host environment, like Hermes's core container backends.
+- **Opt-in offline workspace trust (`PLAYBOX_TRUST_OFFLINE_WORKSPACE`):** unset (off) by default. When a user explicitly sets `PLAYBOX_TRUST_OFFLINE_WORKSPACE=1`, `playbox mcp` trusts stdout/file echoes from isolated offline `playbox_delegate` tasks (`network=false`, no `allowed_hosts`/`egress`) as own-repo output rather than marking them as untrusted taint (avoiding self-taint false positives under `PLAYBOX_APPROVERS` hard-blocking mode, while still tainting peer chat, web browse, memory, steer, and networked tasks).
 - **File reads/writes:** reads the user-specified `PLAYBOX_LINK_FILE` join token; when `PLAYBOX_STATS` is set, appends per-command metadata JSONL and writes a sibling `.final.json` snapshot. It never reads `.env`, `auth.json`, or other credential stores.
 - **Opt-in room feed telemetry:** disabled by default (`PLAYBOX_FEED_TELEMETRY=0`). Setting `PLAYBOX_FEED_TELEMETRY=1` posts throttled latency/patch-size metrics (never raw commands or stdout) to the user's joined Playbox room.
-- **Container sandbox approval semantics:** as with Hermes's other container/microVM backends (`is_local = False`, `is_container = True`), commands execute inside the isolated Playbox sandbox rather than on the host shell.
 
 ## License
 
