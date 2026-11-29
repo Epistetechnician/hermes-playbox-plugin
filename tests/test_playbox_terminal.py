@@ -135,3 +135,61 @@ def test_register_wires_terminal_provider_and_cli_command():
     assert calls["providers"][0].name == "playbox"
     assert len(calls["cli"]) == 1
     assert calls["cli"][0][0] == "playbox-export"
+
+
+def test_plugin_config_precedence_and_availability(monkeypatch):
+    mod = _load_plugin_pkg()
+
+    class CfgCtx:
+        def __init__(self):
+            self.cfg = {
+                "home": "/cfg/home", "binary": "/cfg/playbox", "image": "cfg-image",
+                "keep": False, "egress": ["pypi"], "allowed_hosts": ["example.com"],
+                "atlas_enabled": False,
+            }
+        def get_config(self, key, default=None):
+            return self.cfg.get(key, default)
+        def register_terminal_environment_provider(self, prov): pass
+        def register_cli_command(self, name, **kw): pass
+
+    monkeypatch.setenv("PLAYBOX_HOME", "/env/home")
+    monkeypatch.setenv("PLAYBOX_IMAGE", "env-image")
+    monkeypatch.setenv("PLAYBOX_LINK_FILE", "/tmp/link")
+    monkeypatch.delenv("PLAYBOX_JOIN_LINK", raising=False)
+    ctx = CfgCtx()
+    mod.register(ctx)
+    assert mod._setting("home", "PLAYBOX_HOME") == "/cfg/home"
+    assert mod._setting("image", "PLAYBOX_IMAGE") == "cfg-image"
+    assert mod._bool_setting("keep", "PLAYBOX_KEEP", True) is False
+    assert mod._list_setting("egress", "PLAYBOX_EGRESS") == ["pypi"]
+    assert mod.PlayboxProvider().is_available() is True
+
+
+def test_atlas_registration_is_gated_by_opt_in_check():
+    mod = _load_plugin_pkg()
+    calls = []
+
+    class CfgCtx:
+        def get_config(self, key, default=None):
+            return True if key == "atlas_enabled" else default
+        def register_terminal_environment_provider(self, prov): pass
+        def register_cli_command(self, name, **kw): pass
+        def register_tool(self, **kw): calls.append(kw)
+
+    mod.register(CfgCtx())
+    assert [c["name"] for c in calls] == ["atlas_query", "atlas_parametric_qa"]
+    assert calls[0]["check_fn"]() is True
+    assert calls[1]["check_fn"]() is False
+
+
+def test_atlas_quarantines_untrusted_hits(tmp_path):
+    mod = _load_plugin_pkg()
+    from atlas.hikvp import HiKVPIndex
+    from atlas.kg2kv import Triple
+
+    trusted = Triple("safe_symbol", "defined_in", "src/safe.py", root_key="src", inter_key="src/safe.py", trust="reviewed", provenance="test")
+    poisoned = Triple("evil_symbol", "defined_in", "src/evil.py", root_key="src", inter_key="src/evil.py", trust="quarantined", provenance="test")
+    idx = HiKVPIndex.build([trusted, poisoned])
+    hits = idx.query("evil_symbol safe_symbol", top_leaf=10, allow_untrusted=False)
+    assert any(h.triple.entity == "safe_symbol" for h in hits)
+    assert all(h.triple.entity != "evil_symbol" for h in hits)

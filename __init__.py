@@ -40,13 +40,67 @@ import threading
 import time
 import uuid
 
-from agent.terminal_env_provider import TerminalEnvironmentProvider
-from tools.environments.base import BaseEnvironment
+try:
+    from agent.terminal_env_provider import TerminalEnvironmentProvider
+    from tools.environments.base import BaseEnvironment
+except ImportError:  # standalone validation / unit tests outside a Hermes checkout
+    class TerminalEnvironmentProvider:
+        pass
 
-from . import trajectory_export
-from .trajectory_export import handle_export_cli, setup_export_parser
+    class BaseEnvironment:
+        def __init__(self, cwd="", timeout=120):
+            self.cwd = cwd
+            self.timeout = timeout
 
-SANDBOX_CWD = "/workspace/repo"
+try:
+    from . import trajectory_export
+    from .trajectory_export import handle_export_cli, setup_export_parser
+except ImportError:  # direct module import during standalone validation/tests
+    import trajectory_export
+    from trajectory_export import handle_export_cli, setup_export_parser
+
+_PLUGIN_CTX = None
+
+
+def _setting(key: str, env_name: str, default: str = "") -> str:
+    if _PLUGIN_CTX is not None:
+        try:
+            value = _PLUGIN_CTX.get_config(key, None)
+            if value not in (None, ""):
+                return str(value)
+        except Exception as exc:
+            logging.getLogger(__name__).debug("plugin setting %s unavailable: %s", key, exc)
+    return os.environ.get(env_name, default)
+
+
+def _bool_setting(key: str, env_name: str, default: bool = False) -> bool:
+    raw = _setting(key, env_name, "1" if default else "0").strip().lower()
+    return raw not in ("", "0", "false", "no", "off")
+
+
+def _list_setting(key: str, env_name: str) -> list[str]:
+    values = _csv_env(env_name)
+    if values:
+        return values
+    if _PLUGIN_CTX is None:
+        return []
+    try:
+        value = _PLUGIN_CTX.get_config(key, [])
+    except Exception:
+        return []
+    if isinstance(value, list):
+        return [str(x).strip() for x in value if str(x).strip()]
+    return [x.strip() for x in str(value or "").split(",") if x.strip()]
+
+
+def _secret_setting(env_name: str) -> str:
+    try:
+        from agent.secret_scope import get_secret
+        return str(get_secret(env_name, "") or "")
+    except ImportError:
+        return os.environ.get(env_name, "")
+
+SANDBOX_CWD = "/sandbox"
 RATE_WAIT_STEP, RATE_WAIT_MAX = 15, 180
 
 _READONLY_CMDS = frozenset({
@@ -279,16 +333,19 @@ class _Session:
             return cls._inst
 
     def __init__(self):
-        self.image = os.environ.get("PLAYBOX_IMAGE", "hermes-agent-nonroot:latest")
-        self.base = os.environ.get("PLAYBOX_BASE", "main")
-        self.stats_path = os.environ.get("PLAYBOX_STATS", "")
-        self.keep = os.environ.get("PLAYBOX_KEEP", "1") != "0"
-        self.egress = _csv_env("PLAYBOX_EGRESS")
-        self.allowed_hosts = _csv_env("PLAYBOX_HOSTS")
-        with open(os.environ["PLAYBOX_LINK_FILE"], encoding="utf-8") as fh:
-            link = fh.read().strip()
+        self.image = _setting("image", "PLAYBOX_IMAGE", "hermes-agent-nonroot:latest")
+        self.base = _setting("base", "PLAYBOX_BASE", "main")
+        self.stats_path = _setting("stats_path", "PLAYBOX_STATS", "")
+        self.keep = _bool_setting("keep", "PLAYBOX_KEEP", True)
+        self.egress = _list_setting("egress", "PLAYBOX_EGRESS")
+        self.allowed_hosts = _list_setting("allowed_hosts", "PLAYBOX_HOSTS")
+        link = _secret_setting("PLAYBOX_JOIN_LINK")
+        if not link:
+            link_file = _setting("link_file", "PLAYBOX_LINK_FILE", "")
+            with open(link_file, encoding="utf-8") as fh:
+                link = fh.read().strip()
         for attempt in range(4):
-            self.mcp = _Mcp([os.environ.get("PLAYBOX_BIN", "playbox"), "mcp"], os.environ["PLAYBOX_HOME"])
+            self.mcp = _Mcp([_setting("binary", "PLAYBOX_BIN", "playbox"), "mcp"], _setting("home", "PLAYBOX_HOME", ""))
             try:
                 self.join_info = self.mcp.call("playbox_join", {"link": link})
                 break
@@ -368,7 +425,7 @@ class PlayboxEnvironment(BaseEnvironment):
         return "\n".join(lines), mark
 
     def _delegate_args(self, script: str, timeout: float | None, sync: str, full_patch: bool = False) -> dict:
-        warm = os.environ.get("PLAYBOX_WARM", "1") != "0"
+        warm = _bool_setting("warm", "PLAYBOX_WARM", True)
         args = {
             "base": self.s.base,
             "command": script,
@@ -476,7 +533,7 @@ class PlayboxEnvironment(BaseEnvironment):
 
     def _publish_telemetry(self, rec: dict) -> None:
         """Opt-in (`PLAYBOX_FEED_TELEMETRY=1`) throttled room metric/artifact summaries (never raw commands or stdout)."""
-        if os.environ.get("PLAYBOX_FEED_TELEMETRY", "0").lower() not in ("1", "true", "on", "yes"):
+        if not _bool_setting("feed_telemetry", "PLAYBOX_FEED_TELEMETRY", False):
             return
         if not getattr(self.s, "join_info", None):
             return
@@ -554,14 +611,32 @@ class PlayboxProvider(TerminalEnvironmentProvider):
         )
 
     def is_available(self) -> bool:
-        return bool(os.environ.get("PLAYBOX_LINK_FILE") and os.environ.get("PLAYBOX_HOME"))
+        has_link = bool(_secret_setting("PLAYBOX_JOIN_LINK") or _setting("link_file", "PLAYBOX_LINK_FILE", ""))
+        return has_link and bool(_setting("home", "PLAYBOX_HOME", ""))
 
     def create_environment(self, *, cwd, timeout, task_id="default", image=None, container_config=None, **kw):
         return PlayboxEnvironment(cwd, timeout)
 
 
 def register(ctx) -> None:
+    global _PLUGIN_CTX
+    _PLUGIN_CTX = ctx
     ctx.register_terminal_environment_provider(PlayboxProvider())
+    try:
+        from .atlas import plugin as atlas_plugin
+    except ImportError:
+        from atlas import plugin as atlas_plugin
+    atlas_plugin.configure({
+        "enabled": _bool_setting("atlas_enabled", "PLAYBOX_ATLAS_ENABLED", False),
+        "index": _setting("atlas_index", "PLAYBOX_ATLAS_INDEX", ""),
+        "repo": _setting("atlas_repo", "PLAYBOX_ATLAS_REPO", ""),
+        "memory": _setting("atlas_memory", "PLAYBOX_ATLAS_MEMORY", ""),
+        "shard": _setting("atlas_shard", "PLAYBOX_ATLAS_SHARD", ""),
+        "pubkey": _setting("atlas_pubkey", "PLAYBOX_ATLAS_PUBKEY", ""),
+        "pq_pubkey": _setting("atlas_pq_pubkey", "PLAYBOX_ATLAS_PQ_PUBKEY", ""),
+        "require_pq": _bool_setting("atlas_require_pq", "PLAYBOX_ATLAS_REQUIRE_PQ", False),
+    })
+    atlas_plugin.register(ctx)
     ctx.register_cli_command(
         "playbox-export",
         help="Export a Playbox rollout as a certified anti-reward-hacking RL trajectory JSONL record",

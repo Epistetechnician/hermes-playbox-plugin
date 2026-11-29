@@ -1,11 +1,36 @@
 name: playbox-terminal
-version: 0.2.0
+manifest_version: 2
+api_version: 1
+license: Apache-2.0
+homepage: https://github.com/Epistetechnician/hermes-playbox-plugin
+version: 0.3.0
 description: "Playbox governed terminal backend (OpenShell / libkrun microVM) with signed expiring Biscuit grants, BOX-7 egress confinement, .git isolation, and certified RL trajectory export (`hermes playbox-export`)."
 author: Epistetechnician
 requires_hermes: ">=0.21.6"
 kind: backend
 provides_terminal_backends:
   - playbox
-requires_env:
-  - PLAYBOX_HOME
-  - PLAYBOX_LINK_FILE
+provides_tools:
+  - atlas_query
+  - atlas_parametric_qa
+config_schema:
+  home: {type: str, default: "", description: "Playbox guest state directory (PLAYBOX_HOME equivalent)", required: true}
+  join_link: {type: secret, env: PLAYBOX_JOIN_LINK, description: "Single-use Playbox room join link; preferred over link_file"}
+  link_file: {type: str, default: "", description: "Path to file containing a single-use Playbox join link (legacy)"}
+  binary: {type: str, default: "playbox", description: "Path to the playbox CLI"}
+  image: {type: str, default: "hermes-agent-nonroot:latest", description: "OpenShell/libkrun sandbox image"}
+  base: {type: str, default: "main", description: "Base ref or snapshot in the Playbox room"}
+  keep: {type: bool, default: true, description: "Reuse a stateful sandbox session"}
+  warm: {type: bool, default: true, description: "Reuse warm sandbox state when available"}
+  stats_path: {type: str, default: "", description: "Optional JSONL audit/statistics output path"}
+  egress: {type: list, default: [], description: "Optional BOX-7 egress capability names"}
+  allowed_hosts: {type: list, default: [], description: "Optional outbound host allowlist"}
+  atlas_enabled: {type: bool, default: false, description: "Expose experimental AtlasKV repository/memory retrieval tools"}
+  atlas_index: {type: str, default: "", description: "Optional prebuilt AtlasKV HiKVP index path"}
+  atlas_repo: {type: str, default: "", description: "Optional repository path used to build the AtlasKV index"}
+  atlas_memory: {type: str, default: "", description: "Optional verified room-memory JSONL path"}
+  atlas_shard: {type: str, default: "", description: "Optional signed Parametric AtlasKV shard directory"}
+  atlas_pubkey: {type: str, default: "", description: "Optional expected Ed25519 shard publisher public key (hex)"}
+  atlas_pq_pubkey: {type: str, default: "", description: "Optional expected ML-DSA shard publisher public key (hex)"}
+  atlas_require_pq: {type: bool, default: false, description: "Require post-quantum shard signatures"}
+  feed_telemetry: {type: bool, default: false, description: "Publish aggregate room metrics/artifacts; never raw commands or stdout"}
