@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermes-playbox-plugin"
+version = "0.3.0"
+description = "Playbox governed microVM terminal backend (OpenShell / libkrun) and certified RL trajectory exporter plugin for Hermes Agent."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "Shaan Patel" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/Epistetechnician/playbox"
+Repository = "https://github.com/Epistetechnician/hermes-playbox-plugin"
+Issues = "https://github.com/Epistetechnician/hermes-playbox-plugin/issues"
+
+[tool.setuptools]
+py-modules = ["trajectory_export"]
+
+[tool.setuptools.packages.find]
+include = ["atlas*"]
